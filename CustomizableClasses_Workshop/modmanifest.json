@@ -1,0 +1,12 @@
+{
+  "UniqueModName": "brd_CustomizableClasses",
+  "Assemblies": [
+    "QM_CustomizableClasses.dll"
+  ],
+  "Dependencies": [],
+  "SteamTags": [
+    "UI",
+    "Quality of Life",
+    "1.0"
+  ]
+}
