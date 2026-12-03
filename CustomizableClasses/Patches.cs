@@ -3,24 +3,57 @@ using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using MGSC;
+using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace CustomizableClasses;
 
+internal enum HotkeyStyle
+{
+	None,
+	Keep,
+	LetterC
+}
+
 internal static class CustomClassesButton
 {
-	private const string ButtonName = "QmcfCustomClassesButton";
+	internal const string LauncherName = "QmcfCustomClassesButton";
+
+	internal const string ActionName = "QmcfButton";
+
+	internal const string BackName = "QmcfBack";
 
 	private static readonly FieldInfo OnClickField = AccessTools.Field(typeof(CommonButton), "OnClick");
 
-	internal static void Ensure(Component window, bool visible, CommonButton template)
+	private static readonly FieldInfo HotkeyIdField = AccessTools.Field(typeof(HotkeyButton), "_keyId");
+
+	private static readonly FieldInfo PanelField = AccessTools.Field(typeof(HotkeyButton), "_gameKeyPanel");
+
+	private static readonly FieldInfo PanelKeyField = AccessTools.Field(typeof(GameKeyPanel), "_keyId");
+
+	private static readonly FieldInfo IconsRootField = AccessTools.Field(typeof(GameKeyPanel), "_iconsRoot");
+
+	private static readonly FieldInfo IconsField = AccessTools.Field(typeof(GameKeyPanel), "_hotkeyIcons");
+
+	private static readonly FieldInfo ShowSymbolField = AccessTools.Field(typeof(GameKeyPanel), "_showSymbolBg");
+
+	private static readonly FieldInfo TextContextField = AccessTools.Field(typeof(GameKeyPanel), "_textContext");
+
+	private static readonly FieldInfo TextColorField = AccessTools.Field(typeof(GameKeyPanel), "_textColor");
+
+	private static readonly FieldInfo LabelKeyField = AccessTools.Field(typeof(LocalizableLabel), "_label");
+
+	private static readonly MethodInfo FreePanelsMethod = AccessTools.Method(typeof(GameKeyPanel), "FreePanels");
+
+	internal static void Ensure(Component window, bool visible, CommonButton template, CommonButton backTemplate)
 	{
 		if ((UnityEngine.Object)(object)window == (UnityEngine.Object)null)
 		{
 			return;
 		}
-		Transform existing = window.transform.Find(ButtonName);
+		Transform existing = window.transform.Find(LauncherName);
 		if (!visible)
 		{
 			if ((UnityEngine.Object)(object)existing != (UnityEngine.Object)null)
@@ -32,24 +65,33 @@ internal static class CustomClassesButton
 		CommonButton button = (UnityEngine.Object)(object)existing != (UnityEngine.Object)null ? existing.GetComponent<CommonButton>() : null;
 		if ((UnityEngine.Object)(object)button == (UnityEngine.Object)null)
 		{
-			button = Clone(template, window.transform, ButtonName);
+			button = Clone(template, window.transform, LauncherName, HotkeyStyle.LetterC, null);
 			if ((UnityEngine.Object)(object)button == (UnityEngine.Object)null)
 			{
 				return;
 			}
 			CommonButton captured = template;
+			CommonButton capturedBack = (UnityEngine.Object)(object)backTemplate != (UnityEngine.Object)null ? backTemplate : template;
 			button.OnClick += delegate
 			{
-				ClassCustomizationScreen.Open(captured);
+				ClassCustomizationScreen.Open(captured, capturedBack);
 			};
+			if ((UnityEngine.Object)(object)button.GetComponent<CustomClassesKey>() == (UnityEngine.Object)null)
+			{
+				button.gameObject.AddComponent<CustomClassesKey>();
+			}
 			Place(button);
+		}
+		else
+		{
+			ApplyHotkey(button, HotkeyStyle.LetterC, null);
 		}
 		button.gameObject.SetActive(true);
 		SetLabel(button, "Custom Classes");
 		button.SetInteractable(true);
 	}
 
-	internal static CommonButton Clone(CommonButton template, Transform parent, string name)
+	internal static CommonButton Clone(CommonButton template, Transform parent, string name, HotkeyStyle style, string keepKeyId)
 	{
 		if ((UnityEngine.Object)(object)template == (UnityEngine.Object)null || (UnityEngine.Object)(object)parent == (UnityEngine.Object)null)
 		{
@@ -62,6 +104,8 @@ internal static class CustomClassesButton
 		{
 			OnClickField.SetValue(button, null);
 		}
+		button.gameObject.SetActive(false);
+		ApplyHotkey(button, style, keepKeyId);
 		button.gameObject.SetActive(true);
 		return button;
 	}
@@ -73,24 +117,140 @@ internal static class CustomClassesButton
 			return;
 		}
 		button.SetRawCaption(text);
+		LocalizableLabel label = button.CaptionLabel;
+		if ((UnityEngine.Object)(object)label != (UnityEngine.Object)null)
+		{
+			if (LabelKeyField != null)
+			{
+				LabelKeyField.SetValue(label, string.Empty);
+			}
+			label.SetRawText(text);
+		}
 		if ((UnityEngine.Object)(object)button.captionText != (UnityEngine.Object)null)
 		{
 			((TMPro.TMP_Text)button.captionText).text = text;
 		}
 	}
 
-	internal static void Fit(CommonButton button, float height)
+	internal static void Fit(CommonButton button, float height, float width, bool expandWidth)
 	{
 		LayoutElement element = button.gameObject.GetComponent<LayoutElement>() ?? button.gameObject.AddComponent<LayoutElement>();
 		element.ignoreLayout = false;
 		element.minHeight = height;
 		element.preferredHeight = height;
-		element.flexibleWidth = 1f;
+		element.flexibleWidth = expandWidth ? 1f : 0f;
+		if (!expandWidth)
+		{
+			element.minWidth = width;
+			element.preferredWidth = width;
+		}
 		if ((UnityEngine.Object)(object)button.captionText != (UnityEngine.Object)null)
 		{
 			TMPro.TMP_Text caption = button.captionText;
 			caption.enableWordWrapping = false;
 			caption.overflowMode = TMPro.TextOverflowModes.Ellipsis;
+		}
+	}
+
+	internal static void RefreshLetterC(HotkeyButton button)
+	{
+		ApplyHotkey(button, HotkeyStyle.LetterC, null);
+	}
+
+	internal static void HideKey(HotkeyButton button)
+	{
+		ApplyHotkey(button, HotkeyStyle.None, null);
+	}
+
+	private static void ApplyHotkey(CommonButton button, HotkeyStyle style, string keepKeyId)
+	{
+		HotkeyButton hotkey = button as HotkeyButton;
+		if ((UnityEngine.Object)(object)hotkey == (UnityEngine.Object)null || HotkeyIdField == null)
+		{
+			return;
+		}
+		GameKeyPanel panel = PanelField != null ? PanelField.GetValue(hotkey) as GameKeyPanel : null;
+		if (style == HotkeyStyle.Keep && !string.IsNullOrEmpty(keepKeyId))
+		{
+			HotkeyIdField.SetValue(hotkey, keepKeyId);
+			if (PanelKeyField != null && (UnityEngine.Object)(object)panel != (UnityEngine.Object)null)
+			{
+				PanelKeyField.SetValue(panel, keepKeyId);
+			}
+			ClearIcons(panel);
+			return;
+		}
+		HotkeyIdField.SetValue(hotkey, string.Empty);
+		if (PanelKeyField != null && (UnityEngine.Object)(object)panel != (UnityEngine.Object)null)
+		{
+			PanelKeyField.SetValue(panel, string.Empty);
+		}
+		if (style == HotkeyStyle.LetterC)
+		{
+			ShowLetterC(panel);
+			NudgeCaption(hotkey, 16f);
+			return;
+		}
+		ClearIcons(panel);
+		if ((UnityEngine.Object)(object)panel != (UnityEngine.Object)null)
+		{
+			((Component)panel).gameObject.SetActive(false);
+		}
+		NudgeCaption(hotkey, 4f);
+	}
+
+	private static void ShowLetterC(GameKeyPanel panel)
+	{
+		if ((UnityEngine.Object)(object)panel == (UnityEngine.Object)null || (UnityEngine.Object)(object)UI.Pools == (UnityEngine.Object)null || (UnityEngine.Object)(object)UI.Pools.KeyIcons == (UnityEngine.Object)null)
+		{
+			return;
+		}
+		((Component)panel).gameObject.SetActive(true);
+		ClearIcons(panel);
+		Transform root = IconsRoot(panel);
+		HotkeyIcon icon = UI.Pools.KeyIcons.Take().GetComponent<HotkeyIcon>();
+		((Component)icon).transform.SetParent(root, false);
+		bool showSymbol = ShowSymbolField != null && (bool)ShowSymbolField.GetValue(panel);
+		TextContext context = TextContextField != null ? (TextContext)TextContextField.GetValue(panel) : TextContext.None;
+		Color color = TextColorField != null ? (Color)TextColorField.GetValue(panel) : Color.white;
+		icon.Configure(showSymbol, context, color);
+		icon.Initialize(KeyCode.C);
+		List<HotkeyIcon> icons = IconsField != null ? IconsField.GetValue(panel) as List<HotkeyIcon> : null;
+		if (icons != null)
+		{
+			icons.Add(icon);
+		}
+	}
+
+	private static void ClearIcons(GameKeyPanel panel)
+	{
+		if ((UnityEngine.Object)(object)panel == (UnityEngine.Object)null)
+		{
+			return;
+		}
+		if (FreePanelsMethod != null)
+		{
+			FreePanelsMethod.Invoke(panel, null);
+		}
+		Transform root = IconsRoot(panel);
+		for (int i = root.childCount - 1; i >= 0; i--)
+		{
+			UnityEngine.Object.Destroy((UnityEngine.Object)(object)((Component)root.GetChild(i)).gameObject);
+		}
+	}
+
+	private static Transform IconsRoot(GameKeyPanel panel)
+	{
+		Transform root = IconsRootField != null ? IconsRootField.GetValue(panel) as Transform : null;
+		return (UnityEngine.Object)(object)root != (UnityEngine.Object)null ? root : ((Component)panel).transform;
+	}
+
+	private static void NudgeCaption(HotkeyButton button, float x)
+	{
+		LocalizableLabel label = button.CaptionLabel;
+		if ((UnityEngine.Object)(object)label != (UnityEngine.Object)null && (UnityEngine.Object)(object)label.Text != (UnityEngine.Object)null)
+		{
+			((TMPro.TMP_Text)label.Text).rectTransform.anchoredPosition = new Vector2(x, 0f);
 		}
 	}
 
@@ -110,6 +270,67 @@ internal static class CustomClassesButton
 		rect.sizeDelta = new Vector2(Mathf.Max(96f, height * 7f), height);
 		rect.anchoredPosition = new Vector2(-6f, -6f);
 		button.transform.SetAsLastSibling();
+	}
+}
+
+internal sealed class CustomClassesKey : MonoBehaviour
+{
+	private CommonButton _button;
+
+	private void Awake()
+	{
+		_button = ((Component)this).GetComponent<CommonButton>();
+	}
+
+	private void Update()
+	{
+		if (!((Behaviour)this).isActiveAndEnabled || (UnityEngine.Object)(object)_button == (UnityEngine.Object)null || !((Component)_button).gameObject.activeInHierarchy)
+		{
+			return;
+		}
+		if (UI.IsShowing<ClassCustomizationScreen>() || !Input.GetKeyDown(KeyCode.C))
+		{
+			return;
+		}
+		List<MonoBehaviour> views = UI.GetActiveViews();
+		if (views == null || views.Count == 0 || !((Component)_button).transform.IsChildOf(((Component)views[0]).transform))
+		{
+			return;
+		}
+		EventSystem events = EventSystem.current;
+		GameObject selected = (UnityEngine.Object)(object)events != (UnityEngine.Object)null ? events.currentSelectedGameObject : null;
+		if ((UnityEngine.Object)(object)selected != (UnityEngine.Object)null && ((UnityEngine.Object)(object)selected.GetComponent<TMP_InputField>() != (UnityEngine.Object)null || (UnityEngine.Object)(object)selected.GetComponent<InputField>() != (UnityEngine.Object)null))
+		{
+			return;
+		}
+		_button.EvaluateClick();
+	}
+}
+
+[HarmonyPatch(typeof(HotkeyButton), "OnInputModeChanged")]
+internal static class LauncherHotkeyPatch
+{
+	private static bool Prefix(HotkeyButton __instance)
+	{
+		try
+		{
+			string name = ((UnityEngine.Object)__instance.gameObject).name;
+			if (name == CustomClassesButton.LauncherName)
+			{
+				CustomClassesButton.RefreshLetterC(__instance);
+				return false;
+			}
+			if (name == CustomClassesButton.ActionName || (name == CustomClassesButton.BackName && string.IsNullOrEmpty(__instance.KeyId)))
+			{
+				CustomClassesButton.HideKey(__instance);
+				return false;
+			}
+		}
+		catch (Exception ex)
+		{
+			Debug.LogError((object)(ModMain.LogTag + " hotkey refresh failed: " + ex));
+		}
+		return true;
 	}
 }
 
@@ -175,7 +396,23 @@ internal static class UnboundClickPatch
 			}
 			string orig = OrigField.GetValue(__instance) as string;
 			string next = NextField.GetValue(__instance) as string;
-			if (orig == ClassCatalog.UnboundId || next == ClassCatalog.UnboundId || AtCap(project, __instance))
+			if (orig == ClassCatalog.UnboundId)
+			{
+				return false;
+			}
+			if (next == ClassCatalog.UnboundId)
+			{
+				NextField.SetValue(__instance, orig);
+				SetActive(ArrowsField.GetValue(__instance), false);
+				SetActive(NextButtonField.GetValue(__instance), false);
+				MagnumPerkParameterModifyButton currentButton = PerkButtonField.GetValue(__instance) as MagnumPerkParameterModifyButton;
+				if ((UnityEngine.Object)(object)currentButton != (UnityEngine.Object)null)
+				{
+					currentButton.Initialize(orig);
+				}
+				return false;
+			}
+			if (AtCap(project, __instance))
 			{
 				return false;
 			}
@@ -335,7 +572,7 @@ internal static class ProjectsWindowButtonPatch
 	{
 		try
 		{
-			CustomClassesButton.Ensure(__instance, projectType == MagnumProjectType.MercenaryClass, BackButtonField.GetValue(__instance) as CommonButton);
+			CustomClassesButton.Ensure(__instance, projectType == MagnumProjectType.MercenaryClass, BackButtonField.GetValue(__instance) as CommonButton, BackButtonField.GetValue(__instance) as CommonButton);
 		}
 		catch (Exception ex)
 		{
@@ -349,11 +586,13 @@ internal static class SelectClassButtonPatch
 {
 	private static readonly FieldInfo SelectButtonField = AccessTools.Field(typeof(SelectClassScreen), "_selectClassButton");
 
+	private static readonly FieldInfo BackButtonField = AccessTools.Field(typeof(SelectClassScreen), "_backButton");
+
 	private static void Postfix(SelectClassScreen __instance)
 	{
 		try
 		{
-			CustomClassesButton.Ensure(__instance, true, SelectButtonField.GetValue(__instance) as CommonButton);
+			CustomClassesButton.Ensure(__instance, true, SelectButtonField.GetValue(__instance) as CommonButton, BackButtonField.GetValue(__instance) as CommonButton);
 		}
 		catch (Exception ex)
 		{

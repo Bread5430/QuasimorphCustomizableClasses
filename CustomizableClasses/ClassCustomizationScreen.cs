@@ -29,6 +29,8 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 
 	private CommonButton _template;
 
+	private CommonButton _backTemplate;
+
 	private RectTransform _window;
 
 	private Page _page;
@@ -47,7 +49,7 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 
 	private string _status = string.Empty;
 
-	internal static void Open(CommonButton template)
+	internal static void Open(CommonButton template, CommonButton backTemplate)
 	{
 		if ((UnityEngine.Object)(object)template != (UnityEngine.Object)null && (UnityEngine.Object)(object)template.captionText != (UnityEngine.Object)null)
 		{
@@ -67,6 +69,7 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 			Register(_screen);
 		}
 		_screen._template = template;
+		_screen._backTemplate = (UnityEngine.Object)(object)backTemplate != (UnityEngine.Object)null ? backTemplate : template;
 		_screen.ShowList();
 		if (UI.IsShowing<ClassCustomizationScreen>())
 		{
@@ -211,10 +214,10 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 				}
 				string classId = project.DevelopId;
 				string caption = ClassName(classId) + "  (" + slots.Count + " unbound)";
-				AddRow(content, ClassSprite(record), caption, null, false, delegate
+				AddNamedRow(content, ClassSprite(record), caption, "Modify", true, delegate
 				{
 					OpenBase(classId);
-				});
+				}, null, false, null);
 				shown++;
 			}
 		}
@@ -241,10 +244,10 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 			bool assigned = ClassCatalog.IsAssigned(mercenaries, info.ClassId);
 			string classId = info.ClassId;
 			MercenaryClassRecord record = Data.MercenaryClasses.GetRecord(classId, true);
-			AddRow(content, ClassSprite(record), string.IsNullOrEmpty(info.Name) ? ClassName(classId) : info.Name, assigned ? "In use" : "X", assigned, delegate
+			AddNamedRow(content, ClassSprite(record), string.IsNullOrEmpty(info.Name) ? ClassName(classId) : info.Name, "View", true, delegate
 			{
 				OpenSaved(classId);
-			}, delegate
+			}, "Delete", !assigned, delegate
 			{
 				Delete(classId);
 			});
@@ -260,14 +263,14 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 			int slot = i;
 			bool open = _unbound[i];
 			string perkId = _draft[i];
-			string caption = open && string.IsNullOrEmpty(perkId) ? "Unbound" : PerkName(perkId);
+			string perkName = open && string.IsNullOrEmpty(perkId) ? "Unbound" : PerkName(perkId);
 			Sprite sprite = open && string.IsNullOrEmpty(perkId) ? UnboundIcon.GetSprite() : PerkSprite(perkId);
-			AddRow(_window, sprite, caption, null, false, open ? (Action)delegate
+			AddNamedRow(_window, sprite, perkName, open ? "Select" : null, open, open ? (Action)delegate
 			{
 				_pickSlot = slot;
 				_page = Page.Pick;
 				Rebuild();
-			} : null);
+			} : null, null, false, null);
 		}
 		bool ready = ReadyToSave();
 		if (!_readOnly)
@@ -297,13 +300,13 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 		foreach (string perkId in choices)
 		{
 			string chosen = perkId;
-			AddRow(content, PerkSprite(chosen), PerkName(chosen), null, false, delegate
+			AddNamedRow(content, PerkSprite(chosen), PerkName(chosen), "Select", true, delegate
 			{
 				_draft[_pickSlot] = chosen;
 				_page = Page.Edit;
 				_status = string.Empty;
 				Rebuild();
-			});
+			}, null, false, null);
 		}
 	}
 
@@ -530,7 +533,7 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 		headerLayout.childForceExpandWidth = true;
 		headerLayout.childForceExpandHeight = true;
 		Label(header, title, Title()).gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-		AddAction(header, "Back", true, back).gameObject.GetComponent<LayoutElement>().flexibleWidth = 0f;
+		AddBack(header, back);
 	}
 
 	private static RectTransform Row(Transform parent, float height)
@@ -632,7 +635,7 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 		return label;
 	}
 
-	private void AddRow(Transform parent, Sprite sprite, string caption, string sideCaption, bool sideDisabled, Action onClick, Action onSide = null)
+	private void AddNamedRow(Transform parent, Sprite sprite, string nameText, string actionLabel, bool actionEnabled, Action onAction, string sideLabel, bool sideEnabled, Action onSide)
 	{
 		RectTransform row = Row(parent, _fontSize + 10f);
 		HorizontalLayoutGroup layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
@@ -655,31 +658,59 @@ internal sealed class ClassCustomizationScreen : MonoBehaviour
 			iconLayout.preferredHeight = _fontSize + 8f;
 			iconLayout.flexibleWidth = 0f;
 		}
-		CommonButton main = AddAction(row, caption, onClick != null, onClick);
-		if ((UnityEngine.Object)(object)main != (UnityEngine.Object)null)
+		TextMeshProUGUI name = Label(row, nameText, Title());
+		name.gameObject.GetComponent<LayoutElement>().flexibleWidth = 1f;
+		if (actionLabel != null)
 		{
-			main.gameObject.GetComponent<LayoutElement>().flexibleWidth = 1f;
+			AddFixed(row, actionLabel, actionEnabled, onAction);
 		}
-		if (sideCaption != null)
+		if (sideLabel != null)
 		{
-			CommonButton side = AddAction(row, sideCaption, !sideDisabled && onSide != null, onSide);
-			if ((UnityEngine.Object)(object)side != (UnityEngine.Object)null)
-			{
-				LayoutElement sideLayout = side.gameObject.GetComponent<LayoutElement>();
-				sideLayout.flexibleWidth = 0f;
-				sideLayout.preferredWidth = _fontSize * 8f;
-			}
+			AddFixed(row, sideLabel, sideEnabled, onSide);
 		}
 	}
 
-	private CommonButton AddAction(Transform parent, string caption, bool interactable, Action onClick)
+	private CommonButton AddFixed(Transform parent, string caption, bool interactable, Action onClick)
 	{
-		CommonButton button = CustomClassesButton.Clone(_template, parent, "QmcfButton");
+		CommonButton button = AddAction(parent, caption, interactable, onClick, false);
+		return button;
+	}
+
+	private CommonButton AddBack(Transform parent, Action onClick)
+	{
+		CommonButton source = (UnityEngine.Object)(object)_backTemplate != (UnityEngine.Object)null ? _backTemplate : _template;
+		HotkeyButton hotkey = source as HotkeyButton;
+		CommonButton button = CustomClassesButton.Clone(source, parent, CustomClassesButton.BackName, HotkeyStyle.Keep, hotkey != null ? hotkey.KeyId : null);
 		if ((UnityEngine.Object)(object)button == (UnityEngine.Object)null)
 		{
 			return null;
 		}
-		CustomClassesButton.Fit(button, _fontSize + 8f);
+		CustomClassesButton.Fit(button, _fontSize + 8f, ActionWidth(), false);
+		CustomClassesButton.SetLabel(button, "Back");
+		button.SetInteractable(true);
+		if (onClick != null)
+		{
+			button.OnClick += delegate
+			{
+				onClick();
+			};
+		}
+		return button;
+	}
+
+	private float ActionWidth()
+	{
+		return Mathf.Max(36f, _fontSize * 7.5f);
+	}
+
+	private CommonButton AddAction(Transform parent, string caption, bool interactable, Action onClick, bool expandWidth = true)
+	{
+		CommonButton button = CustomClassesButton.Clone(_template, parent, CustomClassesButton.ActionName, HotkeyStyle.None, null);
+		if ((UnityEngine.Object)(object)button == (UnityEngine.Object)null)
+		{
+			return null;
+		}
+		CustomClassesButton.Fit(button, _fontSize + 8f, ActionWidth(), expandWidth);
 		CustomClassesButton.SetLabel(button, caption);
 		button.SetInteractable(interactable);
 		if (onClick != null)
